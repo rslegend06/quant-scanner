@@ -1,0 +1,969 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Quant Stock Scanner</title>
+    <script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg: #0e1117;
+            --bg-elevated: #1a1f2e;
+            --bg-card: #1a1f2e;
+            --border: #2d3748;
+            --text: #fafafa;
+            --text-muted: #8b949e;
+            --green: #26a69a;
+            --red: #ef5350;
+            --orange: #ff9800;
+            --blue: #2196f3;
+            --purple: #9c27b0;
+            --green-bg: #0d4d1a;
+            --red-bg: #4d0d0d;
+            --yellow-bg: #4d3a0d;
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+
+        body {
+            font-family: 'Inter', -apple-system, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            line-height: 1.5;
+            min-height: 100vh;
+        }
+
+        .mono { font-family: 'JetBrains Mono', monospace; }
+
+        /* Header / Market Banner */
+        .market-banner {
+            padding: 1rem 1.5rem;
+            border-radius: 0 0 12px 12px;
+            text-align: center;
+            font-weight: 600;
+            font-size: 1rem;
+            border-bottom: 1px solid var(--border);
+            position: sticky;
+            top: 0;
+            z-index: 100;
+            background: var(--bg);
+        }
+
+        .market-banner.open { background: linear-gradient(90deg, #0d4d1a, #1a7a2e); color: #a8e6b3; border-color: #2e8b40; }
+        .market-banner.pre { background: linear-gradient(90deg, #4d3a0d, #7a5c1a); color: #ffe08a; border-color: #b8860b; }
+        .market-banner.after { background: linear-gradient(90deg, #4d2e0d, #7a4a1a); color: #ffcc8a; border-color: #cd853f; }
+        .market-banner.closed { background: linear-gradient(90deg, #4d0d0d, #7a1a1a); color: #ff8a8a; border-color: #b22222; }
+
+        /* Layout */
+        .container { max-width: 1400px; margin: 0 auto; padding: 1.5rem; }
+        .grid { display: grid; gap: 1.5rem; }
+        .grid-4 { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+        .grid-2 { grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); }
+
+        /* Cards */
+        .card {
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 1.5rem;
+        }
+
+        .card-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1rem;
+            padding-bottom: 0.75rem;
+            border-bottom: 1px solid var(--border);
+        }
+
+        .card-title { font-size: 1.1rem; font-weight: 600; }
+        .card-subtitle { color: var(--text-muted); font-size: 0.875rem; }
+
+        /* Buttons */
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5rem;
+            padding: 0.625rem 1.25rem;
+            border-radius: 8px;
+            font-weight: 500;
+            font-size: 0.875rem;
+            border: none;
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+
+        .btn-primary {
+            background: var(--blue);
+            color: white;
+        }
+        .btn-primary:hover { background: #1976d2; }
+        .btn-primary:disabled { opacity: 0.6; cursor: not-allowed; }
+
+        .btn-secondary {
+            background: var(--bg-elevated);
+            color: var(--text);
+            border: 1px solid var(--border);
+        }
+        .btn-secondary:hover { background: #242b3a; }
+
+        .btn-group { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+
+        /* Inputs */
+        .input-group { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
+        .input {
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 0.625rem 1rem;
+            color: var(--text);
+            font-size: 0.875rem;
+            min-width: 200px;
+        }
+        .input:focus { outline: none; border-color: var(--blue); }
+
+        /* Badges */
+        .badge {
+            display: inline-flex;
+            align-items: center;
+            padding: 0.25rem 0.75rem;
+            border-radius: 9999px;
+            font-size: 0.75rem;
+            font-weight: 600;
+            text-transform: uppercase;
+        }
+        .badge-buy { background: var(--green-bg); color: #a8e6b3; }
+        .badge-sell { background: var(--red-bg); color: #ff8a8a; }
+        .badge-watch { background: var(--yellow-bg); color: #ffe08a; }
+
+        /* Table */
+        .table-wrapper { overflow-x: auto; }
+        table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+        th, td { padding: 0.75rem 1rem; text-align: left; border-bottom: 1px solid var(--border); }
+        th { background: var(--bg); font-weight: 600; color: var(--text-muted); font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em; position: sticky; top: 0; }
+        tr:hover td { background: rgba(255,255,255,0.02); }
+        .text-right { text-align: right; }
+        .text-center { text-align: center; }
+
+        .strength-bar {
+            height: 6px;
+            background: var(--border);
+            border-radius: 3px;
+            overflow: hidden;
+            width: 100px;
+        }
+        .strength-fill {
+            height: 100%;
+            border-radius: 3px;
+            transition: width 0.3s ease;
+        }
+
+        /* Tabs */
+        .tabs {
+            display: flex;
+            gap: 0.25rem;
+            background: var(--bg);
+            padding: 0.25rem;
+            border-radius: 8px;
+            border: 1px solid var(--border);
+            margin-bottom: 1.5rem;
+        }
+        .tab {
+            flex: 1;
+            padding: 0.75rem 1rem;
+            border-radius: 6px;
+            font-weight: 500;
+            font-size: 0.875rem;
+            color: var(--text-muted);
+            background: transparent;
+            border: none;
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+        .tab.active { background: var(--bg-card); color: var(--text); box-shadow: 0 2px 8px rgba(0,0,0,0.2); }
+        .tab:hover:not(.active) { color: var(--text); }
+
+        /* Chart Container */
+        .chart-container { height: 600px; width: 100%; }
+        .chart-tabs { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
+        .chart-tab {
+            padding: 0.5rem 1rem;
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            color: var(--text-muted);
+            cursor: pointer;
+            font-size: 0.8rem;
+            transition: all 0.15s;
+        }
+        .chart-tab.active { background: var(--bg-card); color: var(--text); border-color: var(--blue); }
+
+        /* Metrics */
+        .metrics-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
+        .metric {
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 1rem;
+        }
+        .metric-label { font-size: 0.7rem; text-transform: uppercase; color: var(--text-muted); margin-bottom: 0.25rem; }
+        .metric-value { font-size: 1.25rem; font-weight: 600; font-family: 'JetBrains Mono', monospace; }
+
+        /* Select */
+        .select {
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 0.625rem 1rem;
+            color: var(--text);
+            font-size: 0.875rem;
+            min-width: 200px;
+        }
+
+        /* Loading */
+        .loading { display: flex; align-items: center; justify-content: center; padding: 3rem; color: var(--text-muted); }
+        .spinner { width: 24px; height: 24px; border: 3px solid var(--border); border-top-color: var(--blue); border-radius: 50%; animation: spin 1s linear infinite; margin-right: 1rem; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        /* Error */
+        .error { background: var(--red-bg); border: 1px solid #b22222; color: #ff8a8a; padding: 1rem; border-radius: 8px; margin: 1rem 0; }
+
+        /* Tooltip */
+        .tooltip { position: relative; cursor: help; }
+        .tooltip::after {
+            content: attr(data-tip);
+            position: absolute;
+            bottom: 125%;
+            left: 50%;
+            transform: translateX(-50%);
+            background: var(--bg-elevated);
+            border: 1px solid var(--border);
+            padding: 0.5rem 0.75rem;
+            border-radius: 6px;
+            font-size: 0.7rem;
+            white-space: nowrap;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.2s;
+            z-index: 10;
+        }
+        .tooltip:hover::after { opacity: 1; }
+
+        /* Responsive */
+        @media (max-width: 768px) {
+            .container { padding: 1rem; }
+            .card { padding: 1rem; }
+            th, td { padding: 0.5rem; font-size: 0.75rem; }
+        }
+
+        /* Footer */
+        footer { text-align: center; padding: 2rem; color: var(--text-muted); font-size: 0.75rem; border-top: 1px solid var(--border); margin-top: 2rem; }
+    </style>
+</head>
+<body>
+    <div id="market-banner" class="market-banner closed">
+        <span id="market-time"></span> | Market: <span id="market-session"></span>
+    </div>
+
+    <div class="container">
+        <header style="margin-bottom: 1.5rem;">
+            <h1 style="font-size: 1.5rem; font-weight: 700; margin-bottom: 0.25rem;">Quant Stock Scanner</h1>
+            <p style="color: var(--text-muted); font-size: 0.875rem;">15 major US stocks -- technical analysis, signals & 90-day backtest</p>
+        </header>
+
+        <div class="card" style="margin-bottom: 1.5rem;">
+            <div class="card-header">
+                <span class="card-title">Controls</span>
+                <div class="btn-group">
+                    <button id="scan-btn" class="btn btn-primary">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+                        Run Fresh Scan
+                    </button>
+                </div>
+            </div>
+            <div class="input-group" style="margin-top: 1rem;">
+                <label style="font-size: 0.8rem; color: var(--text-muted);">Custom tickers (comma-separated):</label>
+                <input type="text" id="custom-tickers" class="input" placeholder="e.g., SPY, QQQ, IWM">
+                <span id="ticker-count" style="font-size: 0.8rem; color: var(--text-muted);"></span>
+            </div>
+            <div class="input-group" style="margin-top: 0.75rem;">
+                <label style="font-size: 0.8rem; color: var(--text-muted);">API Base URL:</label>
+                <input type="text" id="api-base-input" class="input" placeholder="https://your-app.railway.app" style="flex: 1; min-width: 250px;">
+                <button id="save-api-btn" class="btn btn-secondary" style="padding: 0.5rem 1rem;">Save</button>
+                <span id="api-status" style="font-size: 0.75rem; color: var(--text-muted);"></span>
+            </div>
+        </div>
+
+        <div class="tabs" role="tablist">
+            <button class="tab active" role="tab" data-tab="overview">Overview</button>
+            <button class="tab" role="tab" data-tab="charts">Charts</button>
+            <button class="tab" role="tab" data-tab="prediction">Prediction</button>
+            <button class="tab" role="tab" data-tab="history">Signal History</button>
+        </div>
+
+        <!-- Overview Tab -->
+        <div id="tab-overview" class="tab-panel" role="tabpanel">
+            <div class="metrics-grid" id="summary-metrics"></div>
+
+            <div class="table-wrapper">
+                <table id="overview-table">
+                    <thead>
+                        <tr>
+                            <th>Ticker</th>
+                            <th>Price</th>
+                            <th>Signal</th>
+                            <th class="text-center">Strength</th>
+                            <th>RSI</th>
+                            <th>MACD Hist</th>
+                            <th>BB%</th>
+                            <th>RVOL</th>
+                            <th>Trend</th>
+                            <th>90d BUY WR</th>
+                            <th>90d SELL WR</th>
+                            <th>Entry</th>
+                            <th>Stop</th>
+                            <th>Target</th>
+                            <th>R:R</th>
+                        </tr>
+                    </thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+            <div id="overview-empty" class="loading" style="display: none;">Click "Run Fresh Scan" to analyze the market</div>
+        </div>
+
+        <!-- Charts Tab -->
+        <div id="tab-charts" class="tab-panel" role="tabpanel" style="display: none;">
+            <div class="card">
+                <div class="card-header">
+                    <span class="card-title">Technical Chart</span>
+                    <div style="display: flex; gap: 0.5rem; align-items: center;">
+                        <select id="chart-ticker" class="select"></select>
+                        <div class="chart-tabs" id="chart-tabs"></div>
+                    </div>
+                </div>
+                <div class="metrics-grid" id="chart-metrics"></div>
+                <div id="chart-container" class="chart-container"></div>
+                <div id="backtest-section" style="margin-top: 1.5rem;"></div>
+            </div>
+        </div>
+
+        <!-- Prediction Tab -->
+        <div id="tab-prediction" class="tab-panel" role="tabpanel" style="display: none;">
+            <div class="card">
+                <div class="card-header">
+                    <span class="card-title">Next Month Price Prediction</span>
+                    <div style="display: flex; gap: 0.5rem; align-items: center;">
+                        <select id="prediction-ticker" class="select"></select>
+                        <select id="prediction-days" class="select" style="min-width: 120px;">
+                            <option value="21">1 Month (21 days)</option>
+                            <option value="10">2 Weeks (10 days)</option>
+                            <option value="63">3 Months (63 days)</option>
+                        </select>
+                        <button id="refresh-prediction" class="btn btn-secondary" style="padding: 0.5rem 1rem;">Refresh</button>
+                    </div>
+                </div>
+                <div class="metrics-grid" id="prediction-metrics"></div>
+                <div id="prediction-chart" class="chart-container"></div>
+                <div style="margin-top: 1rem; padding: 1rem; background: var(--bg); border-radius: 8px; border: 1px solid var(--border); font-size: 0.8rem; color: var(--text-muted);">
+                    <strong>Method:</strong> Monte Carlo simulation (Geometric Brownian Motion) with trend adjustment from EMA/SMA alignment.
+                    90% confidence interval (5th–95th percentile) from 1,000 paths. <em>Not financial advice.</em>
+                </div>
+            </div>
+        </div>
+
+        <!-- History Tab -->
+        <div id="tab-history" class="tab-panel" role="tabpanel" style="display: none;">
+            <div class="card">
+                <div class="card-header">
+                    <span class="card-title">Signal History</span>
+                    <div class="input-group">
+                        <select id="history-ticker" class="select"><option value="">All Tickers</option></select>
+                        <select id="history-signal" class="select"><option value="">All Signals</option></select>
+                    </div>
+                </div>
+                <div class="table-wrapper">
+                    <table id="history-table">
+                        <thead>
+                            <tr>
+                                <th>Timestamp</th>
+                                <th>Ticker</th>
+                                <th>Price</th>
+                                <th>Signal</th>
+                                <th>RSI</th>
+                                <th>Trend</th>
+                                <th>Entry</th>
+                                <th>Stop</th>
+                                <th>Target</th>
+                                <th>R:R</th>
+                                <th>90d BUY WR</th>
+                                <th>Signals</th>
+                                <th>Avg Return</th>
+                            </tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+                <div id="history-chart" style="height: 300px; margin-top: 1.5rem;"></div>
+            </div>
+        </div>
+    </div>
+
+    <footer>
+        Data: Yahoo Finance | Not financial advice | <span id="last-update"></span>
+    </footer>
+
+    <script>
+        // Configuration - supports ?api=URL query param, localStorage, or fallback
+        const getApiBase = () => {
+            const params = new URLSearchParams(window.location.search);
+            return params.get('api') ||
+                localStorage.getItem('quant_api_base') ||
+                'https://your-backend-url.railway.app'; // REPLACE WITH YOUR DEPLOYED BACKEND URL
+        };
+        let API_BASE = getApiBase();
+
+        // Allow setting API base via URL: ?api=https://your-app.railway.app
+        const params = new URLSearchParams(window.location.search);
+        if (params.has('api')) {
+            localStorage.setItem('quant_api_base', params.get('api'));
+            API_BASE = params.get('api');
+            // Clean URL
+            window.history.replaceState({}, '', window.location.pathname);
+        }
+
+        const DEFAULT_TICKERS = ['AAPL','MSFT','NVDA','AMZN','GOOGL','META','TSLA','AVGO','AMD','NFLX','JPM','V','UNH','XOM','COST'];
+
+        // State
+        let scanResults = [];
+        let chartData = null;
+        let currentChartTicker = null;
+        let currentChartView = 'candle';
+
+        // DOM Elements
+        const marketBanner = document.getElementById('market-banner');
+        const marketTime = document.getElementById('market-time');
+        const marketSession = document.getElementById('market-session');
+        const scanBtn = document.getElementById('scan-btn');
+        const customTickersInput = document.getElementById('custom-tickers');
+        const tickerCount = document.getElementById('ticker-count');
+        const overviewTableBody = document.querySelector('#overview-table tbody');
+        const overviewEmpty = document.getElementById('overview-empty');
+        const summaryMetrics = document.getElementById('summary-metrics');
+        const chartTickerSelect = document.getElementById('chart-ticker');
+        const chartTabs = document.getElementById('chart-tabs');
+        const chartContainer = document.getElementById('chart-container');
+        const chartMetrics = document.getElementById('chart-metrics');
+        const backtestSection = document.getElementById('backtest-section');
+        const historyTickerSelect = document.getElementById('history-ticker');
+        const historySignalSelect = document.getElementById('history-signal');
+        const historyTableBody = document.querySelector('#history-table tbody');
+        const historyChart = document.getElementById('history-chart');
+        const lastUpdate = document.getElementById('last-update');
+        const tabs = document.querySelectorAll('.tab');
+        const tabPanels = document.querySelectorAll('.tab-panel');
+        const apiBaseInput = document.getElementById('api-base-input');
+        const saveApiBtn = document.getElementById('save-api-btn');
+        const apiStatus = document.getElementById('api-status');
+
+        // Initialize API input
+        apiBaseInput.value = API_BASE;
+        apiStatus.textContent = API_BASE.includes('your-backend-url') ? '⚠️ Configure your backend URL' : '✓ Connected';
+        apiStatus.style.color = API_BASE.includes('your-backend-url') ? 'var(--orange)' : 'var(--green)';
+
+        saveApiBtn.addEventListener('click', () => {
+            const url = apiBaseInput.value.trim().replace(/\/$/, '');
+            if (url) {
+                localStorage.setItem('quant_api_base', url);
+                API_BASE = url;
+                apiStatus.textContent = '✓ Saved -- reloading...';
+                apiStatus.style.color = 'var(--green)';
+                setTimeout(() => location.reload(), 500);
+            }
+        });
+
+        apiBaseInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') saveApiBtn.click();
+        });
+
+        // Initialize
+        document.addEventListener('DOMContentLoaded', async () => {
+            updateMarketClock();
+            setInterval(updateMarketClock, 1000);
+            await loadDefaultTickers();
+            await runScan();
+            await loadSignalHistory();
+        });
+
+        // Market Clock
+        function updateMarketClock() {
+            const now = new Date();
+            const easternTime = new Date(now.toLocaleString('en-US', { timeZone: 'America/New_York' }));
+            const hour = easternTime.getHours();
+            const minute = easternTime.getMinutes();
+            const weekday = easternTime.getDay();
+
+            let session, isOpen;
+            if (weekday >= 5) { session = 'CLOSED (Weekend)'; isOpen = false; }
+            else if (hour < 4 || (hour === 4 && minute === 0)) { session = 'CLOSED'; isOpen = false; }
+            else if (hour < 9 || (hour === 9 && minute < 30)) { session = 'PRE-MARKET'; isOpen = false; }
+            else if (hour < 16 || (hour === 16 && minute === 0)) { session = 'REGULAR HOURS'; isOpen = true; }
+            else if (hour < 20) { session = 'AFTER-HOURS'; isOpen = false; }
+            else { session = 'CLOSED'; isOpen = false; }
+
+            marketTime.textContent = easternTime.toLocaleString('en-US', {
+                weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
+                hour: '2-digit', minute: '2-digit', second: '2-digit', timeZoneName: 'short'
+            });
+            marketSession.textContent = session;
+
+            marketBanner.className = 'market-banner ' + (isOpen ? 'open' : session === 'PRE-MARKET' ? 'pre' : session === 'AFTER-HOURS' ? 'after' : 'closed');
+        }
+
+        // API Helpers
+        async function api(endpoint) {
+            const res = await fetch(`${API_BASE}${endpoint}`);
+            if (!res.ok) throw new Error(`API error: ${res.status}`);
+            return res.json();
+        }
+
+        // Load default tickers
+        async function loadDefaultTickers() {
+            try {
+                const data = await api('/api/default-tickers');
+                tickerCount.textContent = `Scanning ${data.tickers.length} tickers: ${data.tickers.join(', ')}`;
+            } catch (e) {
+                console.error('Failed to load default tickers:', e);
+            }
+        }
+
+        // Run Scan
+        async function runScan() {
+            scanBtn.disabled = true;
+            scanBtn.innerHTML = '<span class="spinner"></span>Scanning...';
+            overviewEmpty.style.display = 'none';
+            overviewTableBody.innerHTML = '';
+
+            const custom = customTickersInput.value.trim();
+            const url = custom ? `/api/scan?tickers=${encodeURIComponent(custom)}` : '/api/scan';
+
+            try {
+                scanResults = await api(url);
+                renderOverview();
+                populateChartTickerSelect();
+                populatePredictionTickerSelect();
+                lastUpdate.textContent = `Last updated: ${new Date().toLocaleString()}`;
+            } catch (e) {
+                console.error('Scan failed:', e);
+                overviewEmpty.textContent = 'Scan failed. Check console.';
+                overviewEmpty.style.display = 'block';
+            } finally {
+                scanBtn.disabled = false;
+                scanBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg> Run Fresh Scan';
+            }
+        }
+
+        // Render Overview Table
+        function renderOverview() {
+            if (scanResults.length === 0) {
+                overviewEmpty.textContent = 'No results';
+                overviewEmpty.style.display = 'block';
+                return;
+            }
+
+            // Summary metrics
+            const buyCount = scanResults.filter(r => r.signal === 'BUY').length;
+            const sellCount = scanResults.filter(r => r.signal === 'SELL').length;
+            const watchCount = scanResults.filter(r => r.signal === 'WATCH').length;
+            const avgStrength = (scanResults.reduce((a, b) => a + b.strength, 0) / scanResults.length).toFixed(0);
+
+            summaryMetrics.innerHTML = `
+                <div class="metric"><div class="metric-label">BUY Signals</div><div class="metric-value" style="color: var(--green);">${buyCount}</div></div>
+                <div class="metric"><div class="metric-label">SELL Signals</div><div class="metric-value" style="color: var(--red);">${sellCount}</div></div>
+                <div class="metric"><div class="metric-label">WATCH Signals</div><div class="metric-value" style="color: var(--orange);">${watchCount}</div></div>
+                <div class="metric"><div class="metric-label">Avg Strength</div><div class="metric-value">${avgStrength}/100</div></div>
+            `;
+
+            // Table rows
+            overviewTableBody.innerHTML = scanResults.map(r => {
+                const trendIcons = (r.above_ema20 ? '🟢' : '🔴') + (r.above_sma50 ? '🟢' : '🔴') + (r.above_sma200 ? '🟢' : '🔴');
+                const strengthColor = r.strength >= 70 ? 'var(--green)' : r.strength >= 50 ? 'var(--orange)' : 'var(--red)';
+                return `
+                    <tr style="cursor: pointer;" onclick="selectChartTicker('${r.ticker}')">
+                        <td><strong>${r.ticker}</strong></td>
+                        <td class="mono">$${r.price.toFixed(2)}</td>
+                        <td><span class="badge badge-${r.signal.toLowerCase()}">${r.signal}</span></td>
+                        <td class="text-center">
+                            <div class="strength-bar"><div class="strength-fill" style="width: ${r.strength}%; background: ${strengthColor};"></div></div>
+                            <span class="mono" style="font-size: 0.7rem;">${r.strength}</span>
+                        </td>
+                        <td class="mono">${r.rsi.toFixed(1)}</td>
+                        <td class="mono">${r.macd_hist.toFixed(3)}</td>
+                        <td class="mono">${r.bb_position.toFixed(2)}</td>
+                        <td class="mono">${r.rvol.toFixed(2)}x</td>
+                        <td>${r.trend_score}/3 ${trendIcons}</td>
+                        <td class="mono">${r.backtest_buy_wr.toFixed(0)}%</td>
+                        <td class="mono">${r.backtest_sell_wr.toFixed(0)}%</td>
+                        <td class="mono">$${r.entry.toFixed(2)}</td>
+                        <td class="mono">$${r.stop.toFixed(2)}</td>
+                        <td class="mono">$${r.target.toFixed(2)}</td>
+                        <td class="mono">1:${r.rr_ratio.toFixed(2)}</td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        // Populate chart ticker select
+        function populateChartTickerSelect() {
+            chartTickerSelect.innerHTML = scanResults.map(r => `<option value="${r.ticker}">${r.ticker}</option>`).join('');
+            if (scanResults.length > 0) {
+                currentChartTicker = scanResults[0].ticker;
+                chartTickerSelect.value = currentChartTicker;
+                loadChartData(currentChartTicker);
+            }
+        }
+
+        // Select chart ticker
+        window.selectChartTicker = function(ticker) {
+            currentChartTicker = ticker;
+            chartTickerSelect.value = ticker;
+            switchTab('charts');
+            loadChartData(ticker);
+        }
+
+        // Load chart data
+        async function loadChartData(ticker) {
+            chartContainer.innerHTML = '<div class="loading"><span class="spinner"></span>Loading chart...</div>';
+            try {
+                chartData = await api(`/api/ticker/${ticker}/chart`);
+                renderChart();
+                loadTickerDetails(ticker);
+            } catch (e) {
+                chartContainer.innerHTML = '<div class="error">Failed to load chart data</div>';
+            }
+        }
+
+        // Render Chart
+        function renderChart() {
+            if (!chartData) return;
+
+            const { dates, open, high, low, close, volume, ema20, sma50, sma200, rsi, macd, macd_signal, macd_hist } = chartData;
+
+            let traces = [];
+            let layout = {
+                template: 'plotly_dark',
+                height: 600,
+                showlegend: true,
+                legend: { orientation: 'h', yanchor: 'bottom', y: 1.02, xanchor: 'right', x: 1 },
+                xaxis_rangeslider_visible: false,
+                margin: { l: 50, r: 50, t: 40, b: 40 },
+                plot_bgcolor: '#0e1117',
+                paper_bgcolor: '#0e1117',
+                font: { color: '#fafafa' }
+            };
+
+            if (currentChartView === 'candle') {
+                traces = [
+                    { x: dates, open, high, low, close, type: 'candlestick', name: 'Price', increasing: { line: { color: '#26a69a' }}, decreasing: { line: { color: '#ef5350' }} },
+                    { x: dates, y: ema20, type: 'scatter', name: 'EMA 20', line: { color: '#ff9800', width: 1.5 }},
+                    { x: dates, y: sma50, type: 'scatter', name: 'SMA 50', line: { color: '#2196f3', width: 1.5 }},
+                    { x: dates, y: sma200, type: 'scatter', name: 'SMA 200', line: { color: '#9c27b0', width: 1.5 }}
+                ];
+                layout.yaxis = { title: 'Price ($)' };
+            } else if (currentChartView === 'rsi') {
+                traces = [
+                    { x: dates, y: rsi, type: 'scatter', name: 'RSI 14', line: { color: '#ff9800', width: 1.5 }},
+                    { x: [dates[0], dates[dates.length-1]], y: [70, 70], type: 'scatter', mode: 'lines', name: 'Overbought', line: { color: '#ef5350', dash: 'dash', width: 1 }},
+                    { x: [dates[0], dates[dates.length-1]], y: [30, 30], type: 'scatter', mode: 'lines', name: 'Oversold', line: { color: '#26a69a', dash: 'dash', width: 1 }},
+                    { x: [dates[0], dates[dates.length-1]], y: [50, 50], type: 'scatter', mode: 'lines', name: 'Neutral', line: { color: '#666', dash: 'dot', width: 1 }}
+                ];
+                layout.yaxis = { title: 'RSI', range: [0, 100] };
+            } else if (currentChartView === 'macd') {
+                const colors = macd_hist.map(v => v >= 0 ? '#26a69a' : '#ef5350');
+                traces = [
+                    { x: dates, y: macd_hist, type: 'bar', name: 'MACD Hist', marker: { color: colors }},
+                    { x: dates, y: macd, type: 'scatter', name: 'MACD', line: { color: '#2196f3', width: 1.5 }},
+                    { x: dates, y: macd_signal, type: 'scatter', name: 'Signal', line: { color: '#ff9800', width: 1 }}
+                ];
+                layout.yaxis = { title: 'MACD' };
+            }
+
+            layout.xaxis = { type: 'category' };
+
+            Plotly.newPlot(chartContainer, traces, layout, { responsive: true, displayModeBar: true, modeBarButtonsToRemove: ['lasso2d', 'select2d'] });
+        }
+
+        // Load ticker details
+        async function loadTickerDetails(ticker) {
+            try {
+                const result = await api(`/api/ticker/${ticker}`);
+                renderChartMetrics(result);
+                renderBacktest(result);
+            } catch (e) {
+                console.error('Failed to load ticker details:', e);
+            }
+        }
+
+        // Render chart metrics
+        function renderChartMetrics(r) {
+            chartMetrics.innerHTML = `
+                <div class="metric"><div class="metric-label">Current Price</div><div class="metric-value">$${r.price.toFixed(2)}</div></div>
+                <div class="metric"><div class="metric-label">RSI (14)</div><div class="metric-value">${r.rsi.toFixed(1)}</div></div>
+                <div class="metric"><div class="metric-label">MACD Hist</div><div class="metric-value">${r.macd_hist.toFixed(3)}</div></div>
+                <div class="metric"><div class="metric-label">RVOL</div><div class="metric-value">${r.rvol.toFixed(2)}x</div></div>
+                <div class="metric"><div class="metric-label">Signal</div><div class="metric-value"><span class="badge badge-${r.signal.toLowerCase()}">${r.signal}</span></div></div>
+                <div class="metric"><div class="metric-label">Entry</div><div class="metric-value">$${r.entry.toFixed(2)}</div></div>
+                <div class="metric"><div class="metric-label">Stop Loss</div><div class="metric-value">$${r.stop.toFixed(2)}</div></div>
+                <div class="metric"><div class="metric-label">Target</div><div class="metric-value">$${r.target.toFixed(2)}</div></div>
+            `;
+        }
+
+        // Render backtest
+        function renderBacktest(r) {
+            backtestSection.innerHTML = `
+                <h3 style="margin-bottom: 1rem; font-size: 1rem;">90-Day Backtest Performance</h3>
+                <div class="metrics-grid">
+                    <div class="metric"><div class="metric-label">BUY Win Rate</div><div class="metric-value">${r.backtest_buy_wr.toFixed(0)}%</div></div>
+                    <div class="metric"><div class="metric-label">BUY Signals</div><div class="metric-value">${r.backtest_buy_count}</div></div>
+                    <div class="metric"><div class="metric-label">BUY Avg Return</div><div class="metric-value">${r.backtest_buy_avg_ret.toFixed(2)}%</div></div>
+                    <div class="metric"><div class="metric-label">SELL Win Rate</div><div class="metric-value">${r.backtest_sell_wr.toFixed(0)}%</div></div>
+                    <div class="metric"><div class="metric-label">SELL Signals</div><div class="metric-value">${r.backtest_sell_count}</div></div>
+                    <div class="metric"><div class="metric-label">SELL Avg Return</div><div class="metric-value">${r.backtest_sell_avg_ret.toFixed(2)}%</div></div>
+                </div>
+            `;
+        }
+
+        // Chart tabs
+        chartTabs.innerHTML = `
+            <button class="chart-tab active" data-view="candle">Candlestick</button>
+            <button class="chart-tab" data-view="rsi">RSI</button>
+            <button class="chart-tab" data-view="macd">MACD</button>
+        `;
+
+        chartTabs.addEventListener('click', (e) => {
+            const btn = e.target.closest('.chart-tab');
+            if (!btn) return;
+            document.querySelectorAll('.chart-tab').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            currentChartView = btn.dataset.view;
+            renderChart();
+        });
+
+        // Ticker select change
+        chartTickerSelect.addEventListener('change', (e) => {
+            currentChartTicker = e.target.value;
+            loadChartData(currentChartTicker);
+        });
+
+        // Load Signal History
+        async function loadSignalHistory() {
+            try {
+                const logs = await api('/api/signal-history?limit=200');
+                renderHistoryTable(logs);
+                populateHistoryFilters(logs);
+            } catch (e) {
+                console.error('Failed to load history:', e);
+            }
+        }
+
+        function populateHistoryFilters(logs) {
+            const tickers = [...new Set(logs.map(l => l.ticker).filter(Boolean))].sort();
+            const signals = [...new Set(logs.map(l => l.signal).filter(Boolean))].sort();
+
+            historyTickerSelect.innerHTML = '<option value="">All Tickers</option>' + tickers.map(t => `<option value="${t}">${t}</option>`).join('');
+            historySignalSelect.innerHTML = '<option value="">All Signals</option>' + signals.map(s => `<option value="${s}">${s}</option>`).join('');
+        }
+
+        function renderHistoryTable(logs) {
+            historyTableBody.innerHTML = logs.slice(0, 100).map(l => {
+                const ts = l.timestamp ? new Date(l.timestamp).toLocaleString() : '';
+                return `
+                    <tr>
+                        <td class="mono">${ts}</td>
+                        <td><strong>${l.ticker}</strong></td>
+                        <td class="mono">$${l.price?.toFixed(2) || ''}</td>
+                        <td><span class="badge badge-${(l.signal || '').toLowerCase()}">${l.signal || ''}</span></td>
+                        <td class="mono">${l.rsi?.toFixed(1) || ''}</td>
+                        <td>${l.trend_score || 0}/3</td>
+                        <td class="mono">$${l.entry?.toFixed(2) || ''}</td>
+                        <td class="mono">$${l.stop?.toFixed(2) || ''}</td>
+                        <td class="mono">$${l.target?.toFixed(2) || ''}</td>
+                        <td class="mono">1:${l.rr_ratio?.toFixed(2) || ''}</td>
+                        <td class="mono">${l.backtest_buy_wr?.toFixed(0) || 0}%</td>
+                        <td class="mono">${l.backtest_buy_count || 0}</td>
+                        <td class="mono">${l.backtest_buy_avg_ret?.toFixed(2) || 0}%</td>
+                    </tr>
+                `;
+            }).join('');
+
+            // Render history chart for selected ticker
+            const selectedTicker = historyTickerSelect.value;
+            if (selectedTicker) renderHistoryChart(logs.filter(l => l.ticker === selectedTicker));
+        }
+
+        function renderHistoryChart(logs) {
+            if (logs.length < 2) {
+                historyChart.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:var(--text-muted);">Select a ticker with multiple signals</div>';
+                return;
+            }
+
+            const sorted = logs.sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+            const dates = sorted.map(l => new Date(l.timestamp).toLocaleDateString());
+            const prices = sorted.map(l => l.price);
+            const signals = sorted.map(l => l.signal);
+
+            const colors = signals.map(s => s === 'BUY' ? '#26a69a' : s === 'SELL' ? '#ef5350' : '#ff9800');
+
+            const trace = {
+                x: dates, y: prices, mode: 'lines+markers', name: 'Price',
+                line: { color: '#2196f3', width: 2 },
+                marker: { size: 8, color: colors }
+            };
+
+            const layout = {
+                template: 'plotly_dark', height: 300,
+                title: `${historyTickerSelect.value} - Signal History`,
+                plot_bgcolor: '#0e1117', paper_bgcolor: '#0e1117',
+                margin: { l: 50, r: 50, t: 40, b: 40 }
+            };
+
+            Plotly.newPlot(historyChart, [trace], layout, { responsive: true, displayModeBar: false });
+        }
+
+        // History filters
+        historyTickerSelect.addEventListener('change', loadSignalHistory);
+        historySignalSelect.addEventListener('change', loadSignalHistory);
+
+        // Prediction functions
+        const predictionTickerSelect = document.getElementById('prediction-ticker');
+        const predictionDaysSelect = document.getElementById('prediction-days');
+        const refreshPredictionBtn = document.getElementById('refresh-prediction');
+        const predictionMetrics = document.getElementById('prediction-metrics');
+        const predictionChart = document.getElementById('prediction-chart');
+        let currentPredictionTicker = null;
+
+        function populatePredictionTickerSelect() {
+            predictionTickerSelect.innerHTML = scanResults.map(r => `<option value="${r.ticker}">${r.ticker}</option>`).join('');
+            if (scanResults.length > 0) {
+                currentPredictionTicker = scanResults[0].ticker;
+                predictionTickerSelect.value = currentPredictionTicker;
+                loadPrediction(currentPredictionTicker);
+            }
+        }
+
+        async function loadPrediction(ticker) {
+            const days = parseInt(predictionDaysSelect.value);
+            predictionChart.innerHTML = '<div class="loading"><span class="spinner"></span>Generating prediction...</div>';
+            predictionMetrics.innerHTML = '';
+
+            try {
+                const data = await api(`/api/prediction/${ticker}?days=${days}`);
+                renderPredictionChart(data);
+                renderPredictionMetrics(data);
+            } catch (e) {
+                console.error('Prediction failed:', e);
+                predictionChart.innerHTML = '<div class="error">Failed to load prediction. Is the backend running?</div>';
+            }
+        }
+
+        function renderPredictionMetrics(data) {
+            const returnColor = data.expected_return_pct >= 0 ? 'var(--green)' : 'var(--red)';
+            const trendColor = data.trend.includes('Up') ? 'var(--green)' : data.trend.includes('Down') ? 'var(--red)' : 'var(--orange)';
+
+            predictionMetrics.innerHTML = `
+                <div class="metric"><div class="metric-label">Current Price</div><div class="metric-value">$${data.current_price.toFixed(2)}</div></div>
+                <div class="metric"><div class="metric-label">Predicted (${data.predictions.length}d)</div><div class="metric-value">$${data.predictions[data.predictions.length-1].price.toFixed(2)}</div></div>
+                <div class="metric"><div class="metric-label">Expected Return</div><div class="metric-value" style="color: ${returnColor};">${data.expected_return_pct >= 0 ? '+' : ''}${data.expected_return_pct.toFixed(2)}%</div></div>
+                <div class="metric"><div class="metric-label">Annualized Vol</div><div class="metric-value">${data.volatility_annualized.toFixed(1)}%</div></div>
+                <div class="metric"><div class="metric-label">Trend</div><div class="metric-value" style="color: ${trendColor};">${data.trend}</div></div>
+                <div class="metric"><div class="metric-label">90% CI Width</div><div class="metric-value">$${(data.predictions[data.predictions.length-1].upper - data.predictions[data.predictions.length-1].lower).toFixed(2)}</div></div>
+            `;
+        }
+
+        function renderPredictionChart(data) {
+            const { predictions, current_price } = data;
+            const dates = predictions.map(p => p.date);
+            const median = predictions.map(p => p.price);
+            const lower = predictions.map(p => p.lower);
+            const upper = predictions.map(p => p.upper);
+
+            const traces = [
+                {
+                    x: dates, y: upper,
+                    type: 'scatter', mode: 'lines',
+                    name: 'Upper 95%', line: { color: 'rgba(38,166,154,0.3)', width: 1 },
+                    showlegend: false
+                },
+                {
+                    x: dates, y: lower,
+                    type: 'scatter', mode: 'lines',
+                    name: 'Lower 5%', line: { color: 'rgba(239,83,80,0.3)', width: 1 },
+                    fill: 'tonexty', fillcolor: 'rgba(38,166,154,0.1)',
+                    showlegend: false
+                },
+                {
+                    x: dates, y: median,
+                    type: 'scatter', mode: 'lines+markers',
+                    name: 'Median Path', line: { color: '#2196f3', width: 2.5 },
+                    marker: { size: 5 }
+                },
+                {
+                    x: [dates[0]], y: [current_price],
+                    type: 'scatter', mode: 'markers',
+                    name: 'Current', marker: { size: 10, color: '#ff9800', symbol: 'diamond' }
+                }
+            ];
+
+            const layout = {
+                template: 'plotly_dark',
+                height: 500,
+                showlegend: true,
+                legend: { orientation: 'h', yanchor: 'bottom', y: 1.02, xanchor: 'right', x: 1 },
+                xaxis: { type: 'category', title: 'Date' },
+                yaxis: { title: 'Price ($)' },
+                margin: { l: 50, r: 50, t: 40, b: 50 },
+                plot_bgcolor: '#0e1117',
+                paper_bgcolor: '#0e1117',
+                font: { color: '#fafafa' },
+                annotations: [{
+                    x: dates[0], y: current_price,
+                    xref: 'x', yref: 'y',
+                    text: `Current: $${current_price.toFixed(2)}`,
+                    showarrow: true, arrowhead: 2, ax: 0, ay: -40,
+                    font: { color: '#ff9800', size: 10 },
+                    bgcolor: '#0e1117', bordercolor: '#ff9800'
+                }]
+            };
+
+            Plotly.newPlot(predictionChart, traces, layout, { responsive: true, displayModeBar: true, modeBarButtonsToRemove: ['lasso2d', 'select2d'] });
+        }
+
+        // Prediction event listeners
+        predictionTickerSelect.addEventListener('change', (e) => {
+            currentPredictionTicker = e.target.value;
+            loadPrediction(currentPredictionTicker);
+        });
+
+        predictionDaysSelect.addEventListener('change', () => {
+            if (currentPredictionTicker) loadPrediction(currentPredictionTicker);
+        });
+
+        refreshPredictionBtn.addEventListener('click', () => {
+            if (currentPredictionTicker) loadPrediction(currentPredictionTicker);
+        });
+
+        // Tab switching
+        function switchTab(tabName) {
+            tabs.forEach(t => t.classList.toggle('active', t.dataset.tab === tabName));
+            tabPanels.forEach(p => p.style.display = p.id === `tab-${tabName}` ? 'block' : 'none');
+        }
+
+        tabs.forEach(tab => tab.addEventListener('click', () => switchTab(tab.dataset.tab)));
+
+        // Scan button
+        scanBtn.addEventListener('click', runScan);
+    </script>
+</body>
+</html>
