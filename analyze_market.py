@@ -197,11 +197,33 @@ def analyze_ticker(ticker):
 
         now = datetime.now(eastern)
 
+        # Calculate signal strength (same logic as in app.py and api.py)
+        buy_wr = backtest['BUY']['win_rate'] if backtest else 0
+        trend = sum([
+            current_price > ema20 if not pd.isna(ema20) else False,
+            current_price > sma50 if not pd.isna(sma50) else False,
+            current_price > sma200 if not pd.isna(sma200) else False
+        ])
+        rsi_val = round(rsi, 1) if not pd.isna(rsi) else 50
+        
+        strength = 0
+        if signal == 'BUY':
+            strength += 30
+        elif signal == 'SELL':
+            strength += 20
+        strength += trend * 10
+        strength += min(buy_wr / 2, 25)
+        if 40 <= rsi_val <= 60:
+            strength += 10
+        elif 30 <= rsi_val <= 70:
+            strength += 5
+        strength = min(strength, 100)
+
         return {
             'ticker': ticker,
             'price': round(current_price, 2),
             'signal': signal,
-            'rsi': round(rsi, 1) if not pd.isna(rsi) else 50,
+            'rsi': rsi_val,
             'macd_hist': round(macd_hist, 3) if not pd.isna(macd_hist) else 0,
             'macd_slope': round(macd_slope, 3) if not pd.isna(macd_slope) else 0,
             'bb_position': round(bb_pos, 2) if not pd.isna(bb_pos) else 0.5,
@@ -210,11 +232,7 @@ def analyze_ticker(ticker):
             'above_ema20': bool(current_price > ema20) if not pd.isna(ema20) else False,
             'above_sma50': bool(current_price > sma50) if not pd.isna(sma50) else False,
             'above_sma200': bool(current_price > sma200) if not pd.isna(sma200) else False,
-            'trend_score': sum([
-                current_price > ema20 if not pd.isna(ema20) else False,
-                current_price > sma50 if not pd.isna(sma50) else False,
-                current_price > sma200 if not pd.isna(sma200) else False
-            ]),
+            'trend_score': trend,
             'recent_high': round(recent_high, 2),
             'recent_low': round(recent_low, 2),
             'entry': round(entry, 2),
@@ -224,8 +242,9 @@ def analyze_ticker(ticker):
             'reward': round(reward, 2),
             'rr_ratio': round(rr_ratio, 2),
             'backtest': backtest,
-            'timestamp': now.strftime('%Y-%m-%d %H:%M:%S %Z'),
-            'df_daily': df_daily
+            'timestamp': now.strftime('%Y-%m-%d %H:%M:%S %z'),
+            'df_daily': df_daily,
+            'strength': strength
         }
     except Exception as e:
         import traceback
@@ -314,7 +333,7 @@ def get_signal_strength(row):
 
 if __name__ == '__main__':
     session, now = get_market_session()
-    print(f"Market Session: {session} | {now.strftime('%Y-%m-%d %H:%M %Z')}")
+    print(f"Market Session: {session} | {now.strftime('%Y-%m-%d %H:%M %z')}")
     results = run_scan()
     for r in results:
         strength = get_signal_strength(r)

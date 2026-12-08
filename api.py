@@ -311,8 +311,8 @@ def analyze_ticker(ticker: str) -> Optional[dict]:
             'backtest_sell_wr': round(bt['SELL']['win_rate'], 1) if bt else 0.0,
             'backtest_sell_count': bt['SELL']['count'] if bt else 0,
             'backtest_sell_avg_ret': round(bt['SELL']['avg_return'], 2) if bt else 0.0,
-            'strength': strength,
-            'timestamp': now.strftime('%Y-%m-%d %H:%M:%S %Z')
+            'strength': int(strength),
+            'timestamp': now.strftime('%Y-%m-%d %H:%M:%S %z')
         }
     except Exception as e:
         print(f"Error analyzing {ticker}: {e}")
@@ -321,7 +321,8 @@ def analyze_ticker(ticker: str) -> Optional[dict]:
 def load_signal_log() -> List[dict]:
     try:
         df = pd.read_csv('signals_log.csv')
-        df['timestamp'] = pd.to_datetime(df['timestamp'], format='mixed')
+        # Strip timezone abbreviation (EST, EDT, etc.) for parsing
+        df['timestamp'] = pd.to_datetime(df['timestamp'].str.replace(r'\s+[A-Z]{3}$', '', regex=True))
         df = df.sort_values('timestamp', ascending=False)
         return df.to_dict('records')
     except (FileNotFoundError, pd.errors.EmptyDataError):
