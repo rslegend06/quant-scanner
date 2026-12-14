@@ -21,8 +21,22 @@ app.add_middleware(
 )
 
 DEFAULT_TICKERS = [
+    # Mega-cap Tech (7)
     'AAPL', 'MSFT', 'NVDA', 'AMZN', 'GOOGL', 'META', 'TSLA',
-    'AVGO', 'AMD', 'NFLX', 'JPM', 'V', 'UNH', 'XOM', 'COST'
+    # Semiconductors (4) - removed QCOM
+    'AVGO', 'AMD', 'ASML', 'MU',
+    # Space / Defense / Aerospace (5)
+    'LMT', 'RTX', 'BA', 'NOC', 'LHX',
+    # Software / Cloud (3) - removed ORCL
+    'NFLX', 'SNOW', 'PLTR',
+    # Financials (3) - removed MS
+    'JPM', 'V', 'BLK',
+    # Healthcare (3)
+    'UNH', 'JNJ', 'ABBV',
+    # Energy / Clean Energy (3)
+    'NEE', 'ENPH', 'COST',
+    # Industrial / Consumer (2)
+    'WMT', 'HD'
 ]
 
 eastern = pytz.timezone('America/New_York')
