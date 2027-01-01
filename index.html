@@ -187,6 +187,12 @@
 
         /* Chart Container */
         .chart-container { height: 600px; width: 100%; }
+        .chart-with-analyst { display: grid; grid-template-columns: minmax(0, 3fr) minmax(240px, 1fr); gap: 1.5rem; }
+        .analyst-card { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; font-size: 0.875rem; }
+        .analyst-card h4 { margin: 1rem 0 0.25rem; font-size: 0.75rem; color: var(--text-muted); }
+        .analyst-card ul { padding-left: 1.1rem; }
+        .analyst-note { margin-top: 0.75rem; font-size: 0.75rem; color: var(--text-muted); }
+        @media (max-width: 900px) { .chart-with-analyst { grid-template-columns: minmax(0, 1fr); } }
         .chart-tabs { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
         .chart-tab {
             padding: 0.5rem 1rem;
@@ -270,7 +276,7 @@
     <div class="container">
         <header style="margin-bottom: 1.5rem;">
             <h1 style="font-size: 1.5rem; font-weight: 700; margin-bottom: 0.25rem;">Quant Stock Scanner</h1>
-            <p style="color: var(--text-muted); font-size: 0.875rem;">15 major US stocks -- technical analysis, signals & 90-day backtest</p>
+            <p style="color: var(--text-muted); font-size: 0.875rem;">US stock watchlist -- technical analysis, signals, AI analyst & 90-day backtest</p>
         </header>
 
         <div class="card" style="margin-bottom: 1.5rem;">
@@ -345,7 +351,14 @@
                     </div>
                 </div>
                 <div class="metrics-grid" id="chart-metrics"></div>
-                <div id="chart-container" class="chart-container"></div>
+                <div class="chart-with-analyst">
+                    <div id="chart-container" class="chart-container"></div>
+                    <aside class="analyst-card" aria-label="AI analyst">
+                        <div class="card-title">AI Analyst</div>
+                        <button id="analyst-btn" class="btn btn-primary" style="margin-top: 0.75rem;">Analyze</button>
+                        <div id="analyst-body" aria-live="polite"></div>
+                    </aside>
+                </div>
                 <div id="backtest-section" style="margin-top: 1.5rem;"></div>
             </div>
         </div>
@@ -412,7 +425,7 @@
     </div>
 
     <footer>
-        Data: Yahoo Finance | Not financial advice | <span id="last-update"></span>
+        Data: Yahoo Finance, with fallback sources | Not financial advice | <span id="last-update"></span>
     </footer>
 
     <script>
@@ -434,11 +447,11 @@
             window.history.replaceState({}, '', window.location.pathname);
         }
 
-        const DEFAULT_TICKERS = ['AAPL','MSFT','NVDA','AMZN','GOOGL','META','TSLA','AVGO','AMD','NFLX','JPM','V','UNH','XOM','COST'];
-
         // State
         let scanResults = [];
+        let historyLogs = [];
         let chartData = null;
+        let chartDetails = null;
         let currentChartTicker = null;
         let currentChartView = 'candle';
 
@@ -506,7 +519,7 @@
             const weekday = easternTime.getDay();
 
             let session, isOpen;
-            if (weekday >= 5) { session = 'CLOSED (Weekend)'; isOpen = false; }
+            if (weekday === 0 || weekday === 6) { session = 'CLOSED (Weekend)'; isOpen = false; }
             else if (hour < 4 || (hour === 4 && minute === 0)) { session = 'CLOSED'; isOpen = false; }
             else if (hour < 9 || (hour === 9 && minute < 30)) { session = 'PRE-MARKET'; isOpen = false; }
             else if (hour < 16 || (hour === 16 && minute === 0)) { session = 'REGULAR HOURS'; isOpen = true; }
@@ -635,11 +648,17 @@
 
         // Load chart data
         async function loadChartData(ticker) {
+            resetAnalyst(ticker);
             chartContainer.innerHTML = '<div class="loading"><span class="spinner"></span>Loading chart...</div>';
             try {
-                chartData = await api(`/api/ticker/${ticker}/chart`);
+                const [data, details] = await Promise.all([api(`/api/ticker/${ticker}/chart`), api(`/api/ticker/${ticker}`)]);
+                if (ticker !== currentChartTicker) return; // a newer selection is loading
+                chartData = data;
+                chartDetails = details;
+                chartContainer.innerHTML = '';
                 renderChart();
-                loadTickerDetails(ticker);
+                renderChartMetrics(details);
+                renderBacktest(details);
             } catch (e) {
                 chartContainer.innerHTML = '<div class="error">Failed to load chart data</div>';
             }
@@ -649,7 +668,7 @@
         function renderChart() {
             if (!chartData) return;
 
-            const { dates, open, high, low, close, volume, ema20, sma50, sma200, rsi, macd, macd_signal, macd_hist } = chartData;
+            const { dates, open, high, low, close, sma20, sma50, sma200, bb_upper, bb_lower, rsi, macd, macd_signal, macd_hist } = chartData;
 
             let traces = [];
             let layout = {
@@ -657,7 +676,6 @@
                 height: 600,
                 showlegend: true,
                 legend: { orientation: 'h', yanchor: 'bottom', y: 1.02, xanchor: 'right', x: 1 },
-                xaxis_rangeslider_visible: false,
                 margin: { l: 50, r: 50, t: 40, b: 40 },
                 plot_bgcolor: '#0e1117',
                 paper_bgcolor: '#0e1117',
@@ -667,11 +685,20 @@
             if (currentChartView === 'candle') {
                 traces = [
                     { x: dates, open, high, low, close, type: 'candlestick', name: 'Price', increasing: { line: { color: '#26a69a' }}, decreasing: { line: { color: '#ef5350' }} },
-                    { x: dates, y: ema20, type: 'scatter', name: 'EMA 20', line: { color: '#ff9800', width: 1.5 }},
+                    { x: dates, y: bb_upper, type: 'scatter', mode: 'lines', name: 'Bollinger Bands', legendgroup: 'bb', line: { color: 'rgba(148,163,184,0.5)', width: 1, dash: 'dot' }},
+                    { x: dates, y: bb_lower, type: 'scatter', mode: 'lines', name: 'BB Lower', legendgroup: 'bb', showlegend: false, line: { color: 'rgba(148,163,184,0.5)', width: 1, dash: 'dot' }, fill: 'tonexty', fillcolor: 'rgba(148,163,184,0.06)' },
+                    { x: dates, y: sma20, type: 'scatter', name: 'SMA 20', line: { color: '#ff9800', width: 1.5 }},
                     { x: dates, y: sma50, type: 'scatter', name: 'SMA 50', line: { color: '#2196f3', width: 1.5 }},
                     { x: dates, y: sma200, type: 'scatter', name: 'SMA 200', line: { color: '#9c27b0', width: 1.5 }}
                 ];
                 layout.yaxis = { title: 'Price ($)' };
+
+                // Trade levels: only BUY and SELL have a stop and a target
+                const d = chartDetails;
+                const levels = [['Entry', d.entry, '#fafafa']];
+                if (d.signal !== 'WATCH') levels.push(['Stop (2x ATR)', d.stop, '#ef5350'], ['Target (3x ATR)', d.target, '#26a69a']);
+                layout.shapes = levels.map(([, y, color]) => ({ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: y, y1: y, line: { color, width: 1.2, dash: 'dash' } }));
+                layout.annotations = levels.map(([label, y, color]) => ({ xref: 'paper', x: 0, y, xanchor: 'left', yanchor: 'bottom', showarrow: false, text: `${label} $${y.toFixed(2)}`, font: { color, size: 11 } }));
             } else if (currentChartView === 'rsi') {
                 traces = [
                     { x: dates, y: rsi, type: 'scatter', name: 'RSI 14', line: { color: '#ff9800', width: 1.5 }},
@@ -690,20 +717,54 @@
                 layout.yaxis = { title: 'MACD' };
             }
 
-            layout.xaxis = { type: 'category' };
+            layout.xaxis = { type: 'category', nticks: 10, rangeslider: { visible: false } };
 
             Plotly.newPlot(chartContainer, traces, layout, { responsive: true, displayModeBar: true, modeBarButtonsToRemove: ['lasso2d', 'select2d'] });
         }
 
-        // Load ticker details
-        async function loadTickerDetails(ticker) {
+        // AI analyst. Runs only on request, because each AI view costs money.
+        const analystBtn = document.getElementById('analyst-btn');
+        const analystBody = document.getElementById('analyst-body');
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text ?? '';
+            return div.innerHTML;
+        }
+
+        function resetAnalyst(ticker) {
+            analystBtn.disabled = false;
+            analystBtn.textContent = `Analyze ${ticker}`;
+            analystBody.innerHTML = '<p class="analyst-note">Get a BUY, SELL or WAIT view with a bullish thesis, key risks and catalysts.</p>';
+        }
+
+        analystBtn.addEventListener('click', async () => {
+            const ticker = currentChartTicker;
+            if (!ticker) return;
+            analystBtn.disabled = true;
+            analystBody.innerHTML = '<div class="loading"><span class="spinner"></span>Analyzing...</div>';
             try {
-                const result = await api(`/api/ticker/${ticker}`);
-                renderChartMetrics(result);
-                renderBacktest(result);
+                const report = await api(`/api/analyst/${ticker}`);
+                if (ticker === currentChartTicker) renderAnalyst(report);
             } catch (e) {
-                console.error('Failed to load ticker details:', e);
+                if (ticker === currentChartTicker) analystBody.innerHTML = '<div class="error">The analysis failed. Try again.</div>';
+            } finally {
+                if (ticker === currentChartTicker) analystBtn.disabled = false;
             }
+        });
+
+        function renderAnalyst(r) {
+            const badge = { BUY: 'buy', SELL: 'sell', WAIT: 'watch' }[r.verdict];
+            const source = r.source === 'ai' ? `AI view · ${r.model}` : 'Rules-based view, not AI';
+            analystBody.innerHTML = `
+                <div style="margin-top: 1rem;"><span class="badge badge-${badge}">${r.verdict}</span></div>
+                <div class="analyst-note">${escapeHtml(source)}</div>
+                <h4>Bullish Thesis</h4><p>${escapeHtml(r.bullish_thesis)}</p>
+                <h4>Key Risks</h4><ul>${r.key_risks.map(k => `<li>${escapeHtml(k)}</li>`).join('')}</ul>
+                <h4>Catalyst Summary</h4><p>${escapeHtml(r.catalyst_summary)}</p>
+                ${r.note ? `<p class="analyst-note">${escapeHtml(r.note)}</p>` : ''}
+                <p class="analyst-note">${escapeHtml(r.disclaimer)}</p>
+            `;
         }
 
         // Render chart metrics
@@ -760,12 +821,18 @@
         // Load Signal History
         async function loadSignalHistory() {
             try {
-                const logs = await api('/api/signal-history?limit=200');
-                renderHistoryTable(logs);
-                populateHistoryFilters(logs);
+                historyLogs = await api('/api/signal-history?limit=500');
+                populateHistoryFilters(historyLogs);
+                renderHistory();
             } catch (e) {
                 console.error('Failed to load history:', e);
             }
+        }
+
+        function renderHistory() {
+            renderHistoryTable(historyLogs.filter(l =>
+                (!historyTickerSelect.value || l.ticker === historyTickerSelect.value) &&
+                (!historySignalSelect.value || l.signal === historySignalSelect.value)));
         }
 
         function populateHistoryFilters(logs) {
@@ -800,6 +867,7 @@
 
             // Render history chart for selected ticker
             const selectedTicker = historyTickerSelect.value;
+            historyChart.innerHTML = '';
             if (selectedTicker) renderHistoryChart(logs.filter(l => l.ticker === selectedTicker));
         }
 
@@ -833,8 +901,8 @@
         }
 
         // History filters
-        historyTickerSelect.addEventListener('change', loadSignalHistory);
-        historySignalSelect.addEventListener('change', loadSignalHistory);
+        historyTickerSelect.addEventListener('change', renderHistory);
+        historySignalSelect.addEventListener('change', renderHistory);
 
         // Prediction functions
         const predictionTickerSelect = document.getElementById('prediction-ticker');
@@ -963,7 +1031,7 @@
         tabs.forEach(tab => tab.addEventListener('click', () => switchTab(tab.dataset.tab)));
 
         // Scan button
-        scanBtn.addEventListener('click', runScan);
+        scanBtn.addEventListener('click', async () => { await runScan(); await loadSignalHistory(); });
     </script>
 </body>
 </html>

@@ -1,5 +1,9 @@
 # Top 10 Stock Data Sources for Quant-Scanner
 
+> **What the code uses today:** Yahoo Finance, Finnhub, FMP and Alpha Vantage, in `data_manager.py`.
+> The keys and fallback order are in the README. The rest of this file is background research on
+> providers, and its code samples are illustrations, not the current implementation.
+
 *Last updated: 2024-12-14*
 
 ---

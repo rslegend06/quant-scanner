@@ -10,9 +10,12 @@ import json
 import re
 import textwrap
 
-from analyze_market import (
-    DEFAULT_TICKERS, get_market_session, analyze_ticker, run_scan,
-    log_signals, compute_indicators, generate_signal, backtest_90_day
+import html
+
+import ai_analyst
+import scanner_core
+from scanner_core import (
+    DEFAULT_TICKERS, analyze_ticker, evaluate_conditions, get_market_session, run_scan
 )
 
 st.set_page_config(
@@ -330,33 +333,15 @@ section[data-testid="stSidebar"] .stMarkdown { color: var(--text-primary) !impor
 
 @st.cache_data(ttl=60)
 def get_market_status():
-    session, now = get_market_session()
-    is_open = session == 'REGULAR HOURS'
-    return session, now, is_open
+    return get_market_session()
 
 @st.cache_data(ttl=300)
-def run_full_scan(tickers_tuple):
-    tickers = list(tickers_tuple)
-    return run_scan(tickers)
-
-@st.cache_data(ttl=300)
-def get_ticker_data(ticker):
-    return analyze_ticker(ticker)
+def run_full_scan(tickers_tuple, exit_mode):
+    return run_scan(list(tickers_tuple), exit_mode)
 
 @st.cache_data(ttl=60)
 def load_signal_log():
-    try:
-        df = pd.read_csv('signals_log.csv')
-        # Strip EST/EDT abbreviation, parse with dateutil (format=None), then localize to NY time, convert to UTC
-        timestamps = df['timestamp'].astype(str).str.replace(r'\s+(EST|EDT)$', '', regex=True)
-        df['timestamp'] = (
-            pd.to_datetime(timestamps, format=None, errors='coerce')
-            .dt.tz_localize('America/New_York', ambiguous='NaT', nonexistent='NaT')
-            .dt.tz_convert('UTC')
-        )
-        return df.sort_values('timestamp', ascending=False)
-    except (FileNotFoundError, pd.errors.EmptyDataError):
-        return pd.DataFrame()
+    return scanner_core.load_signal_log()
 
 def render_nav(current_tab: str = "overview"):
     """Render top navigation bar"""
@@ -437,7 +422,7 @@ def render_market_status():
                 <span>🕐</span><span>Last Scan: {last_scan_str}</span>
             </div>
             <div class="qs-market-status__meta-item">
-                <span>📡</span><span>Data: Yahoo Finance</span>
+                <span>📡</span><span>Daily prices: Yahoo Finance, with fallback sources</span>
             </div>
             <div class="qs-market-status__meta-item">
                 <span>🔄</span><span>Auto-refresh: 5 min</span>
@@ -822,31 +807,46 @@ def _bb_interpretation(bb_pos):
         return (f"Moderate ({bb_pos:.2f})", 'pass')
 
 def _get_signal_conditions(r):
-    conditions = []
-    if r['signal'] == 'BUY':
-        conditions = [
-            {'description': 'Trend alignment: Price above at least 2 of 3 MAs (EMA20, SMA50, SMA200)', 'passed': r['trend_score'] >= 2},
-            {'description': 'RSI in healthy range: 35 < RSI < 75', 'passed': 35 < r['rsi'] < 75},
-            {'description': 'MACD histogram not deeply negative: MACD Hist > -0.5', 'passed': r['macd_hist'] > -0.5},
-            {'description': 'MACD momentum not sharply declining: MACD Slope > -0.2', 'passed': r['macd_slope'] > -0.2},
-            {'description': 'Price within Bollinger Bands: 0.1 < BB Position < 0.9', 'passed': 0.1 < r['bb_position'] < 0.9},
-            {'description': 'Volume confirmation: Relative Volume > 0.6x', 'passed': r['rvol'] > 0.6},
-        ]
-    elif r['signal'] == 'SELL':
-        conditions = [
-            {'description': 'Trend breakdown: Price above 1 or fewer MAs', 'passed': r['trend_score'] <= 1},
-            {'description': 'RSI overbought: RSI > 75', 'passed': r['rsi'] > 75},
-            {'description': 'MACD histogram negative: MACD Hist < -0.5', 'passed': r['macd_hist'] < -0.5},
-            {'description': 'MACD momentum declining: MACD Slope < -0.2', 'passed': r['macd_slope'] < -0.2},
-            {'description': 'Price at upper Bollinger Band: BB Position > 0.9', 'passed': r['bb_position'] > 0.9},
-        ]
-    else:
-        conditions = [
-            {'description': 'Mixed signals — does not meet BUY or SELL thresholds', 'passed': True},
-        ]
-    return conditions
+    if r['signal'] == 'WATCH':
+        return [{'description': 'Mixed signals — does not meet BUY or SELL thresholds', 'passed': True}]
+    return evaluate_conditions(
+        r['trend_score'], r['rsi'], r['macd_hist_pct'], r['macd_slope_pct'], r['bb_position'], r['rvol']
+    )[r['signal']]
 
-def render_chart_tab(ticker, results):
+def render_analyst_card(result):
+    """AI analyst view beside the chart. Runs only on request, because each AI view costs money."""
+    ticker = result['ticker']
+    reports = st.session_state.setdefault('analyst_reports', {})
+
+    st.markdown("#### 🧠 AI Analyst")
+    if st.button(f"Analyze {ticker}", key=f"analyst_{ticker}", type="primary", width='stretch'):
+        with st.spinner("Reading the chart, fundamentals and news..."):
+            reports[ticker] = ai_analyst.analyze(result)
+
+    report = reports.get(ticker)
+    if not report:
+        st.caption("Get a BUY, SELL or WAIT view with a bullish thesis, key risks and catalysts.")
+        return
+
+    badge = {'BUY': 'buy', 'SELL': 'sell', 'WAIT': 'watch'}[report.verdict]
+    source = f"AI view · {report.model}" if report.source == 'ai' else 'Rules-based view, not AI'
+    risks = ''.join(f'<li>{html.escape(risk)}</li>' for risk in report.key_risks)
+    heading = 'margin: 1rem 0 0.25rem; font-size: 0.75rem; font-weight: 600; color: var(--text-muted);'
+    body = 'font-size: 0.875rem; line-height: 1.5; color: var(--text-secondary);'
+    # One line, so Markdown never reads the indentation as a code block.
+    st.markdown(
+        '<div class="qs-metric-card">'
+        f'<span class="qs-badge qs-badge--{badge}">{report.verdict}</span>'
+        f'<div style="margin-top: 0.5rem; font-size: 0.75rem; color: var(--text-muted);">{html.escape(source)}</div>'
+        f'<div style="{heading}">Bullish Thesis</div><div style="{body}">{html.escape(report.bullish_thesis)}</div>'
+        f'<div style="{heading}">Key Risks</div><ul style="{body} padding-left: 1.1rem; margin: 0;">{risks}</ul>'
+        f'<div style="{heading}">Catalyst Summary</div><div style="{body}">{html.escape(report.catalyst_summary)}</div>'
+        '</div>', unsafe_allow_html=True)
+    if report.note:
+        st.caption(report.note)
+    st.caption(report.disclaimer)
+
+def render_chart_tab(ticker, results, bars=63):
     """Render professional interactive charts with dark theme matching the app"""
     result = next((r for r in results if r['ticker'] == ticker), None)
     if not result or 'df_daily' not in result:
@@ -862,7 +862,7 @@ def render_chart_tab(ticker, results):
         return
 
     df = result['df_daily'].copy()
-    df = df.tail(120)
+    df = df.tail(bars)
 
     # Professional dark theme colors matching the app
     bg_color = '#0B0F14'
@@ -870,7 +870,7 @@ def render_chart_tab(ticker, results):
     text_color = '#94A3B8'
     bullish = '#22C55E'
     bearish = '#EF4444'
-    ema20_color = '#F59E0B'
+    sma20_color = '#F59E0B'
     sma50_color = '#3B82F6'
     sma200_color = '#A855F7'
     rsi_color = '#F59E0B'
@@ -904,8 +904,8 @@ def render_chart_tab(ticker, results):
 
     # Moving averages
     fig.add_trace(go.Scatter(
-        x=df.index, y=df['EMA_20'], name='EMA 20',
-        line=dict(color=ema20_color, width=1.5), legendgroup='ma'
+        x=df.index, y=df['SMA_20'], name='SMA 20',
+        line=dict(color=sma20_color, width=1.5), legendgroup='ma'
     ), row=1, col=1)
 
     fig.add_trace(go.Scatter(
@@ -931,10 +931,19 @@ def render_chart_tab(ticker, results):
         showlegend=False, legendgroup='bb'
     ), row=1, col=1)
 
+    # Trade levels: only BUY and SELL have a stop and a target
+    levels = [('Entry', result['entry'], '#F1F5F9')]
+    if result['signal'] in ('BUY', 'SELL'):
+        levels += [('Stop (2x ATR)', result['stop'], bearish), ('Target (3x ATR)', result['target'], bullish)]
+    for label, level, color in levels:
+        fig.add_hline(y=level, line_dash="dash", line_color=color, line_width=1.2, row=1, col=1,
+                      annotation_text=f"{label} ${level:.2f}", annotation_position="top left",
+                      annotation_font=dict(color=color, size=11))
+
     # RSI
     fig.add_trace(go.Scatter(
         x=df.index, y=df['RSI_14'], name='RSI 14',
-        line=dict(color=rsi_color, width=1.5)
+        line=dict(color=rsi_color, width=1.5), showlegend=False
     ), row=2, col=1)
     fig.add_hline(y=70, line_dash="dash", line_color=bearish, line_width=1, row=2, col=1, annotation_text="70", annotation_position="right")
     fig.add_hline(y=30, line_dash="dash", line_color=bullish, line_width=1, row=2, col=1, annotation_text="30", annotation_position="right")
@@ -948,11 +957,11 @@ def render_chart_tab(ticker, results):
     ), row=3, col=1)
     fig.add_trace(go.Scatter(
         x=df.index, y=df['MACD'], name='MACD',
-        line=dict(color=macd_color, width=1.5)
+        line=dict(color=macd_color, width=1.5), showlegend=False
     ), row=3, col=1)
     fig.add_trace(go.Scatter(
         x=df.index, y=df['MACD_Signal'], name='Signal',
-        line=dict(color=signal_color, width=1)
+        line=dict(color=signal_color, width=1), showlegend=False
     ), row=3, col=1)
 
     # Volume
@@ -1004,12 +1013,16 @@ def render_chart_tab(ticker, results):
     fig.update_yaxes(title_text="MACD", row=3, col=1)
     fig.update_yaxes(title_text="Volume", row=4, col=1)
 
-    st.plotly_chart(fig, use_container_width=True, config={
-        'displayModeBar': True,
-        'displaylogo': False,
-        'modeBarButtonsToRemove': ['lasso2d', 'select2d'],
-        'toImageButtonOptions': {'format': 'png', 'filename': f'{ticker}_chart', 'height': 900, 'width': 1600, 'scale': 2}
-    })
+    chart_col, analyst_col = st.columns([3, 1])
+    with chart_col:
+        st.plotly_chart(fig, width='stretch', config={
+            'displayModeBar': True,
+            'displaylogo': False,
+            'modeBarButtonsToRemove': ['lasso2d', 'select2d'],
+            'toImageButtonOptions': {'format': 'png', 'filename': f'{ticker}_chart', 'height': 900, 'width': 1600, 'scale': 2}
+        })
+    with analyst_col:
+        render_analyst_card(result)
 
     # Key metrics below chart
     col1, col2, col3, col4 = st.columns(4)
@@ -1147,6 +1160,8 @@ def render_signal_history():
         </table>
     </div>
     """
+    # Strip indentation so Markdown does not show the HTML as a code block
+    table_html = "\n".join(line.strip() for line in table_html.splitlines() if line.strip())
     st.markdown(table_html, unsafe_allow_html=True)
 
     # Signal history chart for selected ticker
@@ -1174,12 +1189,12 @@ def render_signal_history():
                 yaxis=dict(showgrid=True, gridcolor='#263445', tickprefix='$'),
                 hoverlabel=dict(bgcolor='#1B2532', bordercolor='#263445', font_family='JetBrains Mono')
             )
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width='stretch')
 
 def render_backtest_analytics(results):
     """Render dedicated backtesting analytics section"""
     st.markdown("### Backtesting Analytics")
-    st.caption("90-day walk-forward backtest: each signal → 5-day forward return. Not a guarantee of future performance.")
+    st.caption("90-day walk-forward backtest: returns are in the signal's direction, so a falling price is a win for SELL. Not a guarantee of future performance.")
     
     # Aggregate backtest data across all tickers
     total_buy_signals = 0
@@ -1291,7 +1306,7 @@ def render_backtest_analytics(results):
             yaxis=dict(showgrid=True, gridcolor='#263445', title="Win Rate (%)", tickfont=dict(size=11, family='JetBrains Mono')),
             hoverlabel=dict(bgcolor='#1B2532', bordercolor='#263445', font_family='JetBrains Mono')
         )
-        st.plotly_chart(fig_wr, use_container_width=True)
+        st.plotly_chart(fig_wr, width='stretch')
         
         # Average return chart
         fig_ret = go.Figure()
@@ -1315,17 +1330,15 @@ def render_backtest_analytics(results):
             yaxis=dict(showgrid=True, gridcolor='#263445', title="Avg Return (%)", tickfont=dict(size=11, family='JetBrains Mono')),
             hoverlabel=dict(bgcolor='#1B2532', bordercolor='#263445', font_family='JetBrains Mono')
         )
-        st.plotly_chart(fig_ret, use_container_width=True)
+        st.plotly_chart(fig_ret, width='stretch')
         
         # Signal distribution
         st.markdown("#### Signal Distribution")
-        total_signals = sum(d['BUY Count'] + d['SELL Count'] for d in chart_data)
-        buy_pct = sum(d['BUY Count'] for d in chart_data) / total_signals * 100 if total_signals else 0
-        sell_pct = sum(d['SELL Count'] for d in chart_data) / total_signals * 100 if total_signals else 0
-        
+        total_signals = total_buy_signals + total_sell_signals + total_watch_signals
+
         fig_dist = go.Figure(data=[go.Pie(
             labels=['BUY', 'SELL', 'WATCH'],
-            values=[sum(d['BUY Count'] for d in chart_data), sum(d['SELL Count'] for d in chart_data), len(chart_data)*3 - sum(d['BUY Count'] for d in chart_data) - sum(d['SELL Count'] for d in chart_data)],
+            values=[sum(d['BUY Count'] for d in chart_data), sum(d['SELL Count'] for d in chart_data), total_watch_signals],
             hole=0.6,
             marker=dict(colors=['#22C55E', '#EF4444', '#F59E0B'], line=dict(color='#0B0F14', width=2)),
             textinfo='label+percent',
@@ -1339,7 +1352,7 @@ def render_backtest_analytics(results):
             margin=dict(l=20, r=20, t=20, b=20),
             annotations=[dict(text=f'{total_signals:,}', x=0.5, y=0.5, font_size=24, font_family='Space Grotesk', font_weight=700, showarrow=False, font_color='#F1F5F9')]
         )
-        st.plotly_chart(fig_dist, use_container_width=True)
+        st.plotly_chart(fig_dist, width='stretch')
     else:
         st.info("Insufficient backtest data for visualizations. Run a scan with more historical data.")
 
@@ -1368,7 +1381,7 @@ def main():
         st.markdown("## ⚙️ Controls")
         
         scan_disabled = st.session_state.scan_triggered
-        if st.button("🔄 Run Fresh Market Scan", type="primary", use_container_width=True, disabled=scan_disabled, key="sidebar_run_scan"):
+        if st.button("🔄 Run Fresh Market Scan", type="primary", width='stretch', disabled=scan_disabled, key="sidebar_run_scan"):
             st.session_state.scan_triggered = True
             st.cache_data.clear()
             st.session_state.toast = {'type': 'info', 'message': 'Running market scan...'}
@@ -1387,7 +1400,7 @@ def main():
         custom_input = st.text_input(
             "Add tickers (comma-separated)",
             placeholder="e.g., SPY, QQQ, IWM",
-            help="Enter additional tickers to scan alongside the default 15",
+            help="Enter additional tickers to scan alongside the default watchlist",
             label_visibility="collapsed",
             key="sidebar_custom_tickers"
         )
@@ -1402,6 +1415,16 @@ def main():
         st.markdown(f"**Scanning {len(all_tickers)} tickers:**")
         st.caption(", ".join(all_tickers))
         
+        st.markdown("---")
+        st.markdown("### Backtest Exit")
+        exit_mode = st.radio(
+            "Backtest exit",
+            scanner_core.EXIT_MODES,
+            format_func={'fixed': 'After 5 trading days', 'stop_target': 'Stop or target first, else 5 days'}.get,
+            label_visibility="collapsed",
+            key="sidebar_exit_mode"
+        )
+
         st.markdown("---")
         st.markdown("### Signal Legend")
         st.markdown(textwrap.dedent("""
@@ -1423,27 +1446,7 @@ def main():
 
     # Run scan
     with st.spinner("Running market scan...") if not st.session_state.scan_triggered else st.container():
-        results = run_full_scan(tuple(all_tickers))
-
-    # Calculate strength for each result
-    for r in results:
-        r['strength'] = r.get('strength', 0)
-        bt = r['backtest']
-        buy_wr = bt['BUY']['win_rate'] if bt else 0
-        trend = r['trend_score']
-        rsi = r['rsi']
-        strength = 0
-        if r['signal'] == 'BUY':
-            strength += 30
-        elif r['signal'] == 'SELL':
-            strength += 20
-        strength += trend * 10
-        strength += min(buy_wr / 2, 25)
-        if 40 <= rsi <= 60:
-            strength += 10
-        elif 30 <= rsi <= 70:
-            strength += 5
-        r['strength'] = min(strength, 100)
+        results = run_full_scan(tuple(all_tickers), exit_mode)
 
     # Reset scan trigger after successful scan
     if st.session_state.scan_triggered:
@@ -1503,9 +1506,9 @@ def main():
                     key="overview_sort_select"
                 )
             with fcol4:
-                apply_clicked = st.form_submit_button("Apply Filters", use_container_width=True)
+                apply_clicked = st.form_submit_button("Apply Filters", width='stretch')
             with fcol5:
-                reset_clicked = st.form_submit_button("Reset", use_container_width=True)
+                reset_clicked = st.form_submit_button("Reset", width='stretch')
         
         # Handle form actions
         if apply_clicked:
@@ -1539,11 +1542,13 @@ def main():
             period = st.selectbox("Period", ["3M", "6M", "1Y", "All"], index=0, label_visibility="collapsed", key="charts_period_selector")
         with col3:
             st.markdown('<div style="height: 28px;"></div>', unsafe_allow_html=True)  # spacer
-            if st.button("🔄 Refresh", use_container_width=True, key="charts_refresh"):
+            if st.button("🔄 Refresh", width='stretch', key="charts_refresh"):
                 st.cache_data.clear()
                 st.rerun()
         
-        render_chart_tab(selected, results)
+        if selected:
+            bars = {"3M": 63, "6M": 126, "1Y": 252, "All": 504}[period]
+            render_chart_tab(selected, results, bars)
 
     with tab3:
         render_signal_history()
@@ -1556,7 +1561,7 @@ def main():
     <footer class="qs-footer">
         <div class="qs-footer__text">
             <strong>Quant Stock Scanner</strong> — Quantitative equity analysis platform<br>
-            Data provided by Yahoo Finance via <code>yfinance</code> · Technical indicators computed locally
+            Data from Yahoo Finance, with Finnhub, FMP and Alpha Vantage when configured · Technical indicators computed locally
         </div>
         <div class="qs-footer__text" style="margin-top: 0.5rem; font-size: 0.6875rem;">
             <strong>Disclaimer:</strong> This tool provides quantitative analysis based on historical data and technical indicators.

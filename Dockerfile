@@ -9,8 +9,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY api.py .
-COPY analyze_market.py .
+COPY api.py scanner_core.py data_manager.py ai_analyst.py analyze_market.py ./
 
 EXPOSE 8000
 
