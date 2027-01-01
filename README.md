@@ -4,6 +4,8 @@ A rules-based equity screener with an optional AI analyst. It scans 48 US-listed
 
 ## Quick Start
 
+Use Python 3.11 or 3.12. The pinned pandas and numpy versions do not support newer ones.
+
 ```bash
 pip install -r requirements.txt
 
@@ -11,6 +13,14 @@ streamlit run app.py              # dashboard at http://localhost:8501
 uvicorn api:app --port 8000       # API, used by index.html
 python analyze_market.py          # scan in the terminal
 python analyze_market.py AAPL MU --exit-mode stop_target
+```
+
+On Windows, in PowerShell:
+
+```powershell
+py -3.12 -m venv venv
+venv\Scripts\python -m pip install -r requirements.txt
+venv\Scripts\python -m streamlit run app.py
 ```
 
 To use `index.html`, open it and set the API Base URL to your running API.
